@@ -29,9 +29,10 @@
 
   function addLine(item) {
     const lines = readCart();
+    const max = Math.max(1, Number(item.max) || 99);
     const existing = lines.find((l) => l.id === item.id);
-    if (existing) existing.qty = Math.min(item.max || 99, existing.qty + item.qty);
-    else lines.push({ ...item, qty: Math.min(item.max || 99, item.qty) });
+    if (existing) existing.qty = Math.min(max, existing.qty + item.qty);
+    else lines.push({ ...item, qty: Math.min(max, item.qty) });
     writeCart(lines);
   }
 
@@ -85,10 +86,21 @@
     const checkoutBtn = document.querySelector("[data-cart-checkout]");
     if (checkoutBtn) {
       const below = cfg.minOrderCents > 0 && subtotal(lines) < cfg.minOrderCents;
-      checkoutBtn.classList.toggle("is-disabled", !lines.length || below);
-      checkoutBtn.setAttribute("aria-disabled", String(!lines.length || below));
+      const blocked = !lines.length || below;
+      checkoutBtn.classList.toggle("is-disabled", blocked);
+      checkoutBtn.setAttribute("aria-disabled", String(blocked));
     }
   }
+
+  // A disabled checkout link is still a link: intercept it so it can't
+  // navigate to a checkout page that just refuses the cart.
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-cart-checkout]");
+    if (btn && btn.getAttribute("aria-disabled") === "true") {
+      e.preventDefault();
+      openCart();
+    }
+  }, true);
 
   document.addEventListener("cart:change", renderCart);
   document.addEventListener("click", (e) => {
@@ -104,12 +116,20 @@
       let id = add.dataset.id;
       let price = Number(add.dataset.price) || 0;
       let name = add.dataset.name || "Item";
-      const selId = add.dataset.variantSelect;
-      if (selId) {
-        const sel = document.getElementById(selId);
-        if (sel) {
-          const opt = sel.options[sel.selectedIndex];
-          if (opt) { id = opt.value; price = Number(opt.dataset.price) || price; name = `${name} — ${opt.text.split(" — ")[0]}`; }
+      let max = Number(add.dataset.max) || 99;
+      // Variant selects are scoped to their own card, not looked up by id:
+      // the same product can render in several grids on one page.
+      const sel = add.closest(".product-card, .buy-form")?.querySelector("select[data-variant-select]");
+      if (sel) {
+        const opt = sel.options[sel.selectedIndex];
+        if (opt) {
+          if (opt.dataset.soldout === "1") return; // guarded again by the change listener below
+          id = opt.value;
+          price = Number(opt.dataset.price) || price;
+          // The label lives in data-label; option text also carries the price,
+          // so parsing it is a last resort only.
+          name = `${name} — ${opt.dataset.label || opt.text.split(" — ")[0]}`;
+          max = Number(opt.dataset.max) || max;
         }
       }
       const qtySelector = add.dataset.qtyInput;
@@ -118,7 +138,7 @@
         const input = qtySelector === "1" ? add.closest("form")?.querySelector('input[name="qty"]') : document.querySelector(qtySelector);
         qty = Math.max(1, Number(input?.value) || 1);
       }
-      addLine({ id, name, price, qty, image: add.dataset.image || "", max: 99 });
+      addLine({ id, name, price, qty, image: add.dataset.image || "", max });
       renderCart();
       openCart();
       return;
@@ -130,12 +150,26 @@
       const lines = readCart();
       const item = lines.find((l) => l.id === id);
       if (!item) return;
-      if (e.target.closest("[data-cart-inc]")) item.qty += 1;
+      if (e.target.closest("[data-cart-inc]")) item.qty = Math.min(item.max || 99, item.qty + 1);
       else if (e.target.closest("[data-cart-dec]")) item.qty -= 1;
       else if (e.target.closest("[data-cart-remove]")) item.qty = 0;
       else return;
       writeCart(lines.filter((l) => l.qty > 0));
     }
+  });
+
+  // A sold-out variant selected in a card disables that card's add button —
+  // the customer should not find out at checkout.
+  document.addEventListener("change", (e) => {
+    const sel = e.target.closest("select[data-variant-select]");
+    if (!sel) return;
+    const btn = sel.closest(".product-card, .buy-form")?.querySelector("[data-add-to-cart]");
+    if (!btn) return;
+    const opt = sel.options[sel.selectedIndex];
+    const soldOut = opt?.dataset.soldout === "1";
+    btn.disabled = soldOut;
+    if (soldOut) btn.dataset.soldOutLabel = btn.dataset.soldOutLabel || btn.textContent;
+    if (btn.dataset.soldOutLabel) btn.textContent = soldOut ? "Sold out" : btn.dataset.soldOutLabel;
   });
 
   document.addEventListener("change", (e) => {
@@ -402,7 +436,14 @@
       });
     }
 
-    document.addEventListener("cart:change", refresh);
+    // Quote re-pricing hits the server; debounce it so a burst of cart changes
+    // (typing a quantity, rapid +/- clicks) does not fire one POST each.
+    let quoteTimer = null;
+    const scheduleRefresh = () => {
+      clearTimeout(quoteTimer);
+      quoteTimer = setTimeout(refresh, 200);
+    };
+    document.addEventListener("cart:change", scheduleRefresh);
     const deliveryRadio = form.querySelector('input[name="fulfilment"][value="delivery"]');
     if (deliveryRadio?.checked && deliveryFields) deliveryFields.hidden = false;
     refresh();

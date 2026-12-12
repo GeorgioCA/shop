@@ -12,7 +12,7 @@ const moneyFmt = (c) => money(c, config().business.currency, config().business.l
 /* --------------------------------- media ---------------------------------- */
 
 export function renderMedia({ items, csrf, flash = null }) {
-  return `${flash || ""}
+  return `
   <div class="toolbar">
     <p class="muted">${items.length} image${items.length === 1 ? "" : "s"}</p>
     <form method="post" action="/admin/media" enctype="multipart/form-data" class="inline-form">
@@ -24,7 +24,7 @@ export function renderMedia({ items, csrf, flash = null }) {
   ${items.length ? `<div class="media-grid">${items.map((m) => `<figure class="media-card">
     <div class="media-thumb">${m.mime === "image/svg+xml" ? `<img src="${esc(mediaUrl(m.filename))}" alt="">` : `<img src="${esc(mediaUrl(m.filename))}" alt="${esc(m.alt)}" loading="lazy">`}</div>
     <figcaption>
-      <input class="input input-sm" value="${esc(m.filename)}" readonly aria-label="Filename" onfocus="this.select()">
+      <input class="input input-sm" value="${esc(m.filename)}" readonly aria-label="Filename" data-select-on-focus>
       <input class="input input-sm" form="alt-${esc(m.id)}" name="alt" value="${esc(m.alt)}" placeholder="Alt text" aria-label="Alt text">
       <div class="inline-actions">
         <form id="alt-${esc(m.id)}" method="post" action="/admin/media/${esc(m.id)}">${csrfField(csrf)}<button class="btn btn-ghost btn-sm">Save alt</button></form>
@@ -39,7 +39,7 @@ export function renderMedia({ items, csrf, flash = null }) {
 
 export function renderModules({ modules, csrf, flash = null, error = "", catalogStats = {}, serviceStats = {} }) {
   const enabled = modules.filter((m) => m.enabled).length;
-  return `${flash || ""}${error ? `<div class="flash flash-error">${icon("help", { size: 18 })}<span>${esc(error)}</span></div>` : ""}
+  return `${error ? `<div class="flash flash-error">${icon("help", { size: 18 })}<span>${esc(error)}</span></div>` : ""}
   <div class="callout"><div><strong>${enabled} of ${modules.length} modules on.</strong> Disabling a module hides it and its navigation; it never deletes data. Turn it back on and everything is where you left it.</div></div>
   ${["Foundation", "Selling", "Operations", "Growth"].map((cat) => {
     const group = modules.filter((m) => m.category === cat);
@@ -99,7 +99,7 @@ export function renderCustomers({ rows, pager, search = "", csrf }) {
 }
 
 export function renderCustomer({ customer, orders, bookings, spend, points, csrf, flash = null }) {
-  return `${flash || ""}
+  return `
   <div class="detail-grid">
     <div>
       <section class="card"><div class="card-pad">
@@ -152,7 +152,7 @@ export function renderInquiries({ rows, pager, status = "all", csrf }) {
 }
 
 export function renderInquiry({ inquiry, csrf, flash = null }) {
-  return `${flash || ""}<div class="detail-grid">
+  return `<div class="detail-grid">
     <div><section class="card"><div class="card-pad">
       <h2>${esc(inquiry.subject)}</h2>
       <p class="muted">${esc(inquiry.name)} · ${esc(inquiry.email)}${inquiry.phone ? ` · ${esc(inquiry.phone)}` : ""} · ${esc(fmtDate(inquiry.created_at, config().business.timezone))}</p>
@@ -181,7 +181,7 @@ export function renderInquiry({ inquiry, csrf, flash = null }) {
 /* -------------------------------- discounts -------------------------------- */
 
 export function renderDiscounts({ discounts, csrf, flash = null }) {
-  return `${flash || ""}
+  return `
   <div class="toolbar"><p class="muted">${discounts.length} code${discounts.length === 1 ? "" : "s"}</p></div>
   ${discounts.length ? `<div class="table-wrap card"><table class="table"><thead><tr><th>Code</th><th>Value</th><th>Minimum</th><th>Uses</th><th>Expires</th><th>Status</th><th></th></tr></thead><tbody>
     ${discounts.map((d) => `<tr>
@@ -213,7 +213,7 @@ export function renderDiscounts({ discounts, csrf, flash = null }) {
 /* --------------------------------- reviews -------------------------------- */
 
 export function renderReviews({ reviews, csrf, flash = null }) {
-  return `${flash || ""}
+  return `
   ${reviews.length ? `<div class="review-admin">${reviews.map((r) => `<article class="card review-admin-item">
     <div class="card-pad">
       <div class="review-head">${ratingStars(r.rating)} ${statusBadge(r.status)}<span class="muted">${esc(fmtDate(r.created_at, config().business.timezone))}</span></div>
@@ -233,7 +233,7 @@ export function renderReviews({ reviews, csrf, flash = null }) {
 
 export function renderUsers({ users, csrf, me, flash = null }) {
   const roleHelp = { owner: "Everything, including users.", manager: "Everything except users.", staff: "Orders, bookings, catalog and inquiries.", viewer: "Read-only order and booking access." };
-  return `${flash || ""}
+  return `
   <section class="card"><div class="card-head"><h2>Team</h2><small class="muted">Every action is written to the audit log.</small></div>
     <div class="table-wrap"><table class="table"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Last sign-in</th><th>Status</th><th></th></tr></thead><tbody>
       ${users.map((u) => `<tr>

@@ -10,7 +10,7 @@ import { pairsToText } from "../../modules/catalog.js";
 const moneyFmt = (c) => money(c, config().business.currency, config().business.locale);
 
 export function renderServiceList({ services, staff, csrf, flash = null }) {
-  return `${flash || ""}
+  return `
   <div class="toolbar">
     <p class="muted">${services.length} service${services.length === 1 ? "" : "s"}</p>
     <div class="toolbar-actions">

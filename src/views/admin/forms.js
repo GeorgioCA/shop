@@ -4,6 +4,7 @@
 import { config, SCHEMA, DAYS, CURRENCIES, LOCALES } from "../../core/config.js";
 import { isEnabled } from "../../core/modules.js";
 import { esc, money, centsInput, fmtDate } from "../../core/util.js";
+import { asset } from "../../core/assets.js";
 import { icon, field, button, flashMessage, badge, emptyState, statTile, statusBadge } from "../components.js";
 import { mediaUrl } from "../../core/media.js";
 import { csrfField } from "../layout.js";
@@ -15,7 +16,7 @@ const moneyFmt = (c) => money(c, config().business.currency, config().business.l
 export function renderLogin({ error = "", next = "/admin", businessName = "", hasUsers = true }) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sign in · ${esc(businessName || "Admin")}</title><meta name="robots" content="noindex">
-<link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/admin.css"></head>
+<link rel="stylesheet" href="${asset("/styles.css")}"><link rel="stylesheet" href="${asset("/admin.css")}"></head>
 <body class="auth-body">
 <main class="auth-card">
   <div class="auth-brand"><span class="admin-mark">${esc((businessName || "S").slice(0, 1))}</span><strong>${esc(businessName || "Your business")}</strong></div>
@@ -35,7 +36,7 @@ export function renderLogin({ error = "", next = "/admin", businessName = "", ha
 export function renderFirstRun({ error = "", values = {} }) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Set up your business</title><meta name="robots" content="noindex">
-<link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/admin.css"></head>
+<link rel="stylesheet" href="${asset("/styles.css")}"><link rel="stylesheet" href="${asset("/admin.css")}"></head>
 <body class="auth-body">
 <main class="auth-card auth-wide">
   <div class="auth-brand"><span class="admin-mark">S</span><strong>New installation</strong></div>

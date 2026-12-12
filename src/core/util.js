@@ -12,9 +12,12 @@ export const esc = (v) =>
     .replace(/'/g, "&#39;");
 
 // Attributes are built from trusted markup (our own components), never user text.
-// Named so a reviewer can see intent at the call site.
-export const raw = (html) => ({ __html: String(html ?? "") });
-const asHtml = (v) => (v && typeof v === "object" && "__html" in v ? v.__html : esc(v));
+// Named so a reviewer can see intent at the call site. The marker is a private
+// symbol so a data object that merely happens to carry an `__html` key (e.g.
+// parsed JSON) is still escaped rather than injected.
+const RAW = Symbol("rawHtml");
+export const raw = (html) => ({ [RAW]: String(html ?? "") });
+const asHtml = (v) => (v && typeof v === "object" && v[RAW] !== undefined ? v[RAW] : esc(v));
 
 export function html(strings, ...values) {
   return strings.reduce((out, s, i) => out + s + (i < values.length ? asHtml(values[i]) : ""), "");
@@ -34,12 +37,42 @@ export function money(cents, currency = "CAD", locale = "en-CA") {
 }
 
 // "12.50" | "12,50" | "$12.50" -> 1250. Blank -> null so callers can tell "unset".
+// Ambiguous input is rejected rather than guessed: "1.234,56" is 123456 cents,
+// and reading it as "1.23456" would be 100x off.
 export function parseCents(value) {
   if (value === null || value === undefined || String(value).trim() === "") return null;
   let cleaned = String(value).replace(/[^0-9.,-]/g, "");
-  // "1,234.56" uses a thousands separator; "12,50" uses a decimal comma.
-  if (cleaned.includes(",") && cleaned.includes(".")) cleaned = cleaned.replace(/,/g, "");
-  else if (cleaned.includes(",")) cleaned = cleaned.replace(",", ".");
+  const hasComma = cleaned.includes(",");
+  const hasDot = cleaned.includes(".");
+
+  if (hasComma && hasDot) {
+    // Both present: whichever separator comes last is the decimal point, and
+    // the integer part must group by the other in 3s. Anything else rejects.
+    const sepIdx = Math.max(cleaned.lastIndexOf(","), cleaned.lastIndexOf("."));
+    const decimal = cleaned[sepIdx];
+    const thousands = decimal === "." ? "," : ".";
+    const intPart = cleaned.slice(0, sepIdx);
+    const fracPart = cleaned.slice(sepIdx + 1);
+    const grouped = new RegExp(`^[+-]?\\d{1,3}([${thousands === "," ? "," : "."}]\\d{3})*$`);
+    if (!grouped.test(intPart) || !/^\d{0,2}$/.test(fracPart)) return null;
+    cleaned = intPart.split(thousands).join("") + "." + fracPart;
+  } else if (hasComma) {
+    const groups = cleaned.split(",");
+    if (groups.length > 2) {
+      // "1,234,567" — repeated grouping is always a thousands separator.
+      if (groups.slice(1).every((g) => /^\d{3}$/.test(g))) cleaned = cleaned.replace(/,/g, "");
+      else return null;
+    } else {
+      const [, frac] = groups;
+      // Comma-only: default to a decimal comma ("12,50"), except when the
+      // fraction is exactly 3 digits and the integer part is 1–3 digits —
+      // "1,234" is far more likely a thousands grouping than 1.234. Anything
+      // longer ("1,2345") is ambiguous and rejected.
+      if (frac && /^\d{3}$/.test(frac) && /^[+-]?\d{1,3}$/.test(groups[0])) cleaned = cleaned.replace(/,/g, "");
+      else if (/^\d{1,2}$/.test(frac)) cleaned = cleaned.replace(",", ".");
+      else return null;
+    }
+  }
   if (!/\d/.test(cleaned)) return null;
   const n = Number(cleaned);
   if (!Number.isFinite(n)) return null;
@@ -85,7 +118,11 @@ export function int(value, { min = -Infinity, max = Infinity, fallback = 0 } = {
 }
 
 export function num(value, { min = -Infinity, max = Infinity, fallback = 0 } = {}) {
-  const n = Number(String(value ?? "").trim());
+  const s = String(value ?? "").trim();
+  // "" parses to 0, but an empty field means "unset" — use the fallback, like
+  // int() does, instead of silently storing zero.
+  if (s === "") return fallback;
+  const n = Number(s);
   if (!Number.isFinite(n)) return fallback;
   return Math.min(max, Math.max(min, n));
 }
@@ -117,9 +154,12 @@ export function phoneOk(value) {
 // Links that end up in href attributes must not be executable schemes. Allows
 // http(s), mailto, tel and site-relative paths; rejects protocol-relative
 // ("//host"), backslash forms and anything like javascript:, data:, vbscript:.
+// Quotes, parentheses and whitespace are also rejected: values sometimes land
+// in CSS url('...') contexts where HTML entities decode before CSS parsing, so
+// a quote would close the string early.
 export function urlOk(value) {
   const s = String(value ?? "").trim();
-  if (!s || /[\u0000-\u001f\u007f]/.test(s)) return false;
+  if (!s || /[\u0000-\u001f\u007f"()'\\]/.test(s)) return false;
   if (/^https?:\/\//i.test(s)) return true;
   if (/^(mailto:|tel:)/i.test(s)) return true;
   // Site-relative: exactly one leading "/" that is not followed by "/" or "\".

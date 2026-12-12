@@ -14,7 +14,7 @@ const TABS = [
 
 export function renderOrderList({ orders, pager, filters, csrf, flash = null, counts = {} }) {
   const tz = config().business.timezone;
-  return `${flash || ""}
+  return `
   <div class="tabs">${TABS.map(([k, label]) => `<a class="tab ${filters.status === k || (!filters.status && k === "all") ? "is-active" : ""}" href="/admin/orders?status=${k}">${esc(label)}${counts[k] ? ` <span>${counts[k]}</span>` : ""}</a>`).join("")}</div>
   <div class="toolbar">
     <form method="get" action="/admin/orders" class="toolbar-search">
@@ -41,7 +41,7 @@ export function renderOrderList({ orders, pager, filters, csrf, flash = null, co
 export function renderOrderDetail({ order, items, csrf, flash = null, mailResult = null }) {
   const cfg = config();
   const tz = cfg.business.timezone;
-  return `${flash || ""}
+  return `
   ${mailResult ? `<div class="flash ${mailResult.ok ? "flash-ok" : "flash-error"}">${icon(mailResult.ok ? "check" : "help", { size: 18 })}<span>${esc(mailResult.ok ? "Email sent." : `Email not sent: ${mailResult.error || "not configured"}`)}</span></div>` : ""}
   <div class="detail-grid">
     <div>
@@ -52,7 +52,7 @@ export function renderOrderDetail({ order, items, csrf, flash = null, mailResult
         </div>
         <div class="table-wrap"><table class="table">
           <thead><tr><th>Item</th><th>SKU</th><th class="ta-right">Unit</th><th class="ta-right">Qty</th><th class="ta-right">Total</th></tr></thead>
-          <tbody>${items.map((it) => `<tr><td>${esc(it.name)}</td><td><code>${esc(it.sku)}</code></td><td class="ta-right">${esc(moneyFmt(it.unit_price_cents))}</td><td class="ta-right">${it.qty}</td><td class="ta-right">${esc(moneyFmt(it.line_total_cents))}</td></tr>`).join("")}</tbody>
+          <tbody>${items.map((it) => `<tr><td>${esc(it.name)}</td><td><code>${esc(it.sku)}</code></td><td class="ta-right">${esc(moneyFmt(it.unit_price_cents))}</td><td class="ta-right">${esc(it.qty)}</td><td class="ta-right">${esc(moneyFmt(it.line_total_cents))}</td></tr>`).join("")}</tbody>
         </table></div>
         <div class="totals">
           <p><span>Subtotal</span><span>${esc(moneyFmt(order.subtotal_cents))}</span></p>

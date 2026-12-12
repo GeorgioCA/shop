@@ -5,15 +5,15 @@ import { db } from "../core/db.js";
 import { config, tipPresets } from "../core/config.js";
 import { isEnabled } from "../core/modules.js";
 import { signToken, verifyToken, readCookie, cookieOptions, clearSessionCookie, verifyCsrf, sameOrigin } from "../core/auth.js";
-import { asyncHandler, rateLimit, setFlash, popFlash } from "../core/http.js";
+import { asyncHandler, rateLimit, setFlash, popFlash, safeReferer, publicOrigin } from "../core/http.js";
 import { esc, slugify, localDateStr, addDays, fmtDate, fmtTime, money } from "../core/util.js";
 import { mediaPath } from "../core/media.js";
-import { anyOnlineMode, createCheckoutSession, createHelcimSession, demoPayments, helcimAvailable, helcimPaymentMatches, helcimTransaction, onlinePaymentsAvailable } from "../core/payments.js";
+import { createCheckoutSession, createHelcimSession, demoPayments, helcimAvailable, helcimPaymentMatches, helcimTransaction, onlinePaymentsAvailable } from "../core/payments.js";
 import { mailConfigured, sendCustomerVerification, sendOrderConfirmation, sendBookingConfirmation, sendInquiryAck, sendOwnerAlert } from "../core/mail.js";
 import { getPage, homePage, publishedPages, sitemapEntries } from "../modules/content.js";
 import { listProducts, listCategories, getProduct, productStats } from "../modules/catalog.js";
 import { listServices, getService } from "../modules/services.js";
-import { createOrder, quote, getOrderByToken, markPaid } from "../modules/orders.js";
+import { createOrder, quote, getOrderByToken, getOrder, markPaid } from "../modules/orders.js";
 import { evaluateDiscount } from "../modules/discounts.js";
 import { createBooking, getBookingByToken, availabilityWindow, availability } from "../modules/bookings.js";
 import { createInquiry } from "../modules/inquiries.js";
@@ -128,13 +128,22 @@ site.get("/product/:slug", (req, res, next) => {
   });
 });
 
-site.post("/product/:slug/review", (req, res, next) => {
+site.post("/product/:slug/review", rateLimit({ windowMs: 60_000, max: 6, message: "Too many review attempts. Try again shortly." }), (req, res, next) => {
   if (!isEnabled("reviews")) return next();
   if (!verifyCsrf(req)) return res.status(403).send("Session expired. Refresh and try again.");
   const product = getProduct(req.params.slug);
   if (!product) return next();
   try {
-    createReview({ ...req.body, product_id: product.id });
+    // Explicit field list: the client must not be able to attach a review to
+    // an arbitrary service_id or inject unexpected columns.
+    createReview({
+      product_id: product.id,
+      customer_name: req.body?.customer_name,
+      email: req.body?.email,
+      rating: req.body?.rating,
+      title: req.body?.title,
+      body: req.body?.body
+    });
     setFlash(res, "success", "Thanks — your review is waiting for moderation.");
   } catch (err) {
     setFlash(res, "error", err.message);
@@ -166,7 +175,7 @@ site.get("/services/:slug", (req, res, next) => {
 
 /* -------------------------------- bookings -------------------------------- */
 
-site.get("/book", (req, res, next) => {
+site.get("/book", rateLimit({ windowMs: 60_000, max: 30, message: "Too many requests. Try again shortly." }), (req, res, next) => {
   if (!isEnabled("bookings")) return next();
   const cfg = config();
   const services = listServices({ activeOnly: true });
@@ -185,13 +194,13 @@ site.get("/book", (req, res, next) => {
   });
 });
 
-site.post("/book", asyncHandler(async (req, res) => {
+site.post("/book", rateLimit({ windowMs: 60_000, max: 6, message: "Too many booking attempts. Try again shortly." }), asyncHandler(async (req, res) => {
   if (!isEnabled("bookings")) return res.status(404).send("Not available.");
   if (!verifyCsrf(req)) return res.status(403).send("Session expired. Refresh and try again.");
   const service = getService(String(req.body.service_id || ""));
   try {
     const booking = createBooking(req.body);
-    const url = `${process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get("host")}`}/booking/${booking.token}`;
+    const url = `${publicOrigin(req)}/booking/${booking.token}`;
     if (config().email.bookingConfirmation) sendBookingConfirmation(booking, service, url);
     sendOwnerAlert("New booking", [`${booking.name} · ${booking.service_name}`, new Date(booking.starts_at).toISOString()], `${process.env.PUBLIC_BASE_URL || ""}/admin/bookings`);
     res.redirect(`/booking/${booking.token}`);
@@ -265,10 +274,14 @@ site.get("/api/discount", rateLimit({ windowMs: 60_000, max: 20, message: "Too m
   if (!isEnabled("promotions")) return res.status(404).json({ error: "Not available" });
   const subtotal = Number(req.query.subtotal) || 0;
   const result = evaluateDiscount(String(req.query.code || ""), subtotal);
-  res.json(result);
+  // One message for every failure reason: distinguishing "expired" from
+  // "limit reached" from "not valid" is a code-guessing oracle. The specific
+  // reason stays available in the admin preview, which is staff-only.
+  if (!result.ok) return res.status(400).json({ ok: false, error: "That code does not apply to this order." });
+  res.json({ ok: true, code: result.code, amountCents: result.amountCents });
 });
 
-site.get("/api/availability", (req, res) => {
+site.get("/api/availability", rateLimit({ windowMs: 60_000, max: 30, message: "Too many availability checks. Try again shortly." }), (req, res) => {
   if (!isEnabled("bookings")) return res.status(404).json({ error: "Not available" });
   const service = getService(String(req.query.service || ""));
   if (!service) return res.status(404).json({ error: "Unknown service" });
@@ -282,12 +295,17 @@ site.post("/api/checkout", rateLimit({ windowMs: 60_000, max: 12, message: "Too 
   const body = req.body || {};
   const cfg = config();
   const method = body.payment_method === "stripe" ? "stripe" : body.payment_method === "helcim" ? "helcim" : "offline";
-  if (method === "stripe" && !anyOnlineMode()) return res.status(400).json({ error: "Card payment is not available." });
+  if (method === "stripe" && !onlinePaymentsAvailable() && !demoPayments()) {
+    return res.status(400).json({ error: "Card payment is not available." });
+  }
   if (method === "helcim" && !helcimAvailable()) return res.status(400).json({ error: "Card payment is not available." });
   if (method === "offline" && !cfg.commerce.offlinePayments) return res.status(400).json({ error: "Choose a payment method." });
 
-  if (!String(body.name || "").trim()) return res.status(400).json({ error: "Enter your name." });
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(body.email || ""))) return res.status(400).json({ error: "Enter a valid email." });
+  if (!String(body.name || req.customer?.name || "").trim()) return res.status(400).json({ error: "Enter your name." });
+  // A signed-in customer keeps their own account email; the cart never gets to
+  // attribute (or mutate) an order under someone else's address.
+  const email = req.customer?.email || String(body.email || "").trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return res.status(400).json({ error: "Enter a valid email." });
   if ((cfg.commerce.requirePhone || body.fulfilment === "delivery") && !String(body.phone || "").trim()) {
     return res.status(400).json({ error: "A phone number is required." });
   }
@@ -301,49 +319,79 @@ site.post("/api/checkout", rateLimit({ windowMs: 60_000, max: 12, message: "Too 
   const cart = Array.isArray(body.items) ? body.items : [];
   if (!cart.length) return res.status(400).json({ error: "Your cart is empty." });
 
+  // Explicit field list — the request body is never spread into the order.
+  const checkoutInput = (extra = {}) => ({
+    items: cart,
+    fulfilment: body.fulfilment === "delivery" ? "delivery" : "pickup",
+    customer: req.customer,
+    name: String(body.name || req.customer?.name || "").trim(),
+    email,
+    phone: String(body.phone || "").trim(),
+    address: String(body.address || "").trim(),
+    notes: String(body.notes || "").trim(),
+    code: String(body.code || "").trim(),
+    tipCents: Number(body.tip_cents) || 0,
+    pointsToUse: body.use_points ? customerPoints(req.customer?.id) : 0,
+    ...extra
+  });
+
+  // A payment session that fails after order creation must not leave a pending
+  // order holding reserved stock for two days.
+  const releaseOrder = (order) => {
+    try {
+      const fresh = getOrder(order.id);
+      if (fresh && fresh.status === "pending" && fresh.payment_status !== "paid") setOrderStatus(fresh.id, "cancelled");
+    } catch (err) {
+      console.error("[checkout] release:", err.message);
+    }
+  };
+
   try {
     if (method === "stripe" && onlinePaymentsAvailable()) {
-      const order = createOrder({
-        ...body, items: cart, payment_method: "stripe", paid: false,
-        customer: req.customer,
-        tipCents: Number(body.tip_cents) || 0,
-        pointsToUse: body.use_points ? customerPoints(req.customer?.id) : 0
-      });
-      const origin = process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get("host")}`;
-      const session = await createCheckoutSession({
-        order,
-        items: order.items,
-        successUrl: `${origin}/order/${order.token}?paid=1`,
-        cancelUrl: `${origin}/checkout?cancelled=1`
-      });
+      const order = createOrder(checkoutInput({ payment_method: "stripe", paid: false }));
+      let session;
+      try {
+        const origin = publicOrigin(req);
+        session = await createCheckoutSession({
+          order,
+          items: order.items,
+          successUrl: `${origin}/order/${order.token}?paid=1`,
+          cancelUrl: `${origin}/checkout?cancelled=1`
+        });
+      } catch (err) {
+        console.error("[checkout] stripe session:", err);
+        releaseOrder(order);
+        return res.status(502).json({ error: "We could not start the card payment. Please try again in a moment." });
+      }
       db.prepare("UPDATE orders SET stripe_session = ? WHERE id = ?").run(session.id, order.id);
       return res.json({ url: session.url });
     }
 
     if (method === "helcim" && helcimAvailable()) {
-      const order = createOrder({
-        ...body, items: cart, payment_method: "helcim", paid: false,
-        customer: req.customer,
-        tipCents: Number(body.tip_cents) || 0,
-        pointsToUse: body.use_points ? customerPoints(req.customer?.id) : 0
-      });
-      const session = await createHelcimSession({ order, items: order.items });
+      const order = createOrder(checkoutInput({ payment_method: "helcim", paid: false }));
+      let session;
+      try {
+        session = await createHelcimSession({ order, items: order.items });
+      } catch (err) {
+        console.error("[checkout] helcim session:", err);
+        releaseOrder(order);
+        return res.status(502).json({ error: "We could not start the card payment. Please try again in a moment." });
+      }
       return res.json({ helcim: { checkoutToken: session.checkoutToken }, orderToken: order.token });
     }
 
     const demo = method === "stripe" && demoPayments();
-    const order = createOrder({
-      ...body, items: cart, payment_method: method === "stripe" ? "stripe" : "offline",
-      customer: req.customer,
-      paid: demo,
-      tipCents: Number(body.tip_cents) || 0,
-      pointsToUse: body.use_points ? customerPoints(req.customer?.id) : 0
-    });
-    const origin = process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get("host")}`;
+    const order = createOrder(checkoutInput({
+      payment_method: method === "stripe" ? "stripe" : "offline",
+      paid: demo
+    }));
+    const origin = publicOrigin(req);
     sendOrderConfirmation(order, order.items, `${origin}/order/${order.token}`);
     sendOwnerAlert("New order", [`${order.number} · ${order.name}`, `${order.items.length} line(s)`, moneyFmt(order.total_cents)], `${origin}/admin/orders/${order.number}`);
     res.json({ url: `/order/${order.token}${demo ? "?paid=1" : ""}` });
   } catch (err) {
+    // Quote/validation errors are customer-facing; anything else (processor
+    // faults, internals) stays in the log.
     res.status(400).json({ error: err.message });
   }
 }));
@@ -379,8 +427,17 @@ site.post("/api/helcim/confirm", rateLimit({ windowMs: 60_000, max: 10, message:
     return res.status(400).json({ error: "This payment does not match your order. Contact us before paying again." });
   }
 
+  // One payment pays one order: reject a transaction id already recorded
+  // against a different order (the webhook path enforces the same rule).
+  const clash = db.prepare("SELECT number FROM orders WHERE payment_reference = ? AND id != ?")
+    .get(String(transaction.transactionId), order.id);
+  if (clash) {
+    console.error(`[helcim] replay blocked for ${order.number}: transaction already paid ${clash.number}`);
+    return res.status(400).json({ error: "This payment has already been used. Contact us before paying again." });
+  }
+
   const paid = markPaid(order.id, { reference: String(transaction.transactionId) });
-  const origin = process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get("host")}`;
+  const origin = publicOrigin(req);
   sendOrderConfirmation(paid, paid.items, `${origin}/order/${paid.token}`);
   sendOwnerAlert("New order (card)", [`${paid.number} · ${paid.name}`, `${paid.items.length} line(s)`, moneyFmt(paid.total_cents)], `${origin}/admin/orders/${paid.number}`);
   res.json({ url: `/order/${paid.token}?paid=1` });
@@ -427,7 +484,9 @@ site.post("/newsletter", rateLimit({ windowMs: 60_000, max: 5 }), (req, res) => 
   } catch (err) {
     setFlash(res, "error", err.message);
   }
-  res.redirect(req.get("referer") || "/");
+  // Only follow the referer when it points back at this site; the header is
+  // client-controlled and must never become an open redirect.
+  res.redirect(safeReferer(req) || "/");
 });
 
 /* -------------------------------- account --------------------------------- */
@@ -460,7 +519,7 @@ site.post("/account/register", sameOrigin, rateLimit({ windowMs: 60_000, max: 6 
       throw new Error("Account confirmation email is not available right now. Please contact us to set up your account.");
     }
     const { customer, token } = requestCustomerAccount(String(req.body?.email || ""), String(req.body?.password || ""), String(req.body?.name || ""));
-    const base = process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get("host")}`;
+    const base = publicOrigin(req);
     const sent = await sendCustomerVerification(customer, `${base}/account/verify?token=${encodeURIComponent(token)}`);
     // Never confirm to the visitor whether the email exists on an order; the
     // message is the same either way.
@@ -509,7 +568,7 @@ site.get("/media/:file", (req, res, next) => {
 });
 
 site.get("/sitemap.xml", (req, res) => {
-  const base = process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get("host")}`;
+  const base = publicOrigin(req);
   const urls = sitemapEntries().filter((u) =>
     (!u.url.startsWith("/product/") || isEnabled("catalog")) &&
     (!u.url.startsWith("/services") || isEnabled("services"))
@@ -524,7 +583,7 @@ site.get("/sitemap.xml", (req, res) => {
 });
 
 site.get("/robots.txt", (req, res) => {
-  const base = process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get("host")}`;
+  const base = publicOrigin(req);
   res.type("text/plain").send(`User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /checkout\nDisallow: /order/\nDisallow: /account\nSitemap: ${base}/sitemap.xml\n`);
 });
 

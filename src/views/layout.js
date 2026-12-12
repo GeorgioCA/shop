@@ -213,7 +213,7 @@ const ADMIN_NAV = [
       { href: "/admin/discounts", label: "Discounts", iconName: "tag", perm: "discounts.manage", module: "promotions" },
       { href: "/admin/customers", label: "Customers", iconName: "users", perm: "customers.view" },
       { href: "/admin/reviews", label: "Reviews", iconName: "star", perm: "reviews.manage", module: "reviews" },
-      { href: "/admin/newsletter", label: "Subscribers", iconName: "mail", perm: "content.manage", module: "newsletter" }
+      { href: "/admin/newsletter", label: "Subscribers", iconName: "mail", perm: "newsletter.manage", module: "newsletter" }
     ]
   },
   {

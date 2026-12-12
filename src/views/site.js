@@ -132,7 +132,7 @@ export function renderProduct({ product, members, reviews, reviewAvg, csrf, rela
       ${commerce ? `<form class="buy-form" data-buy-form>
         ${variants ? `<label class="field-label" for="variant">Options</label>
           <select class="input" id="variant" data-variant-select>
-            ${members.map((m) => `<option value="${esc(m.id)}" data-price="${m.price_now}" ${m.id === product.id ? "selected" : ""}>${esc(Object.values(m.variant_options || {}).join(" / ") || m.name)} — ${esc(moneyFmt(m.price_now))}</option>`).join("")}
+            ${members.map((m) => `<option value="${esc(m.id)}" data-price="${m.price_now}" data-max="${m.max_per_order}" data-label="${esc(Object.values(m.variant_options || {}).join(" / ") || m.name)}" data-soldout="${m.sold_out ? 1 : 0}" ${m.id === product.id ? "selected" : ""}>${esc(Object.values(m.variant_options || {}).join(" / ") || m.name)} — ${esc(moneyFmt(m.price_now))}</option>`).join("")}
           </select>` : ""}
         <div class="buy-row">
           <label class="qty"><span class="sr-only">Quantity</span>
@@ -141,7 +141,7 @@ export function renderProduct({ product, members, reviews, reviewAvg, csrf, rela
             <button type="button" data-qty-up aria-label="Increase">${icon("plus", { size: 16 })}</button>
           </label>
           <button class="btn btn-primary btn-lg" type="button"
-            data-add-to-cart data-id="${esc(product.id)}" data-name="${esc(product.name)}" data-price="${product.price_now}" data-qty-input="1"
+            data-add-to-cart data-id="${esc(product.id)}" data-name="${esc(product.name)}" data-price="${product.price_now}" data-max="${esc(product.max_per_order)}" data-qty-input="1"
             data-image="${esc(images[0] || "")}" data-variant-select="${variants ? "variant" : ""}">
             Add to cart
           </button>
@@ -390,7 +390,7 @@ export function renderOrder({ order, items, justPaid = false }) {
       ${cancelled ? `<div class="notice">This order was cancelled. If that is a surprise, contact us.</div>` : `<ol class="steps">${steps.map(([k, label], i) => `<li class="${i <= idx ? "is-done" : ""}"><span>${i <= idx ? icon("check", { size: 14 }) : i + 1}</span>${esc(label)}</li>`).join("")}</ol>`}
       <div class="table-wrap"><table class="table">
         <thead><tr><th>Item</th><th class="ta-right">Qty</th><th class="ta-right">Total</th></tr></thead>
-        <tbody>${items.map((it) => `<tr><td>${esc(it.name)}${it.sku ? `<br><small class="muted">${esc(it.sku)}</small>` : ""}</td><td class="ta-right">${it.qty}</td><td class="ta-right">${esc(moneyFmt(it.line_total_cents))}</td></tr>`).join("")}</tbody>
+        <tbody>${items.map((it) => `<tr><td>${esc(it.name)}${it.sku ? `<br><small class="muted">${esc(it.sku)}</small>` : ""}</td><td class="ta-right">${esc(it.qty)}</td><td class="ta-right">${esc(moneyFmt(it.line_total_cents))}</td></tr>`).join("")}</tbody>
       </table></div>
       <div class="totals">
         <p><span>Subtotal</span><span>${esc(moneyFmt(order.subtotal_cents))}</span></p>

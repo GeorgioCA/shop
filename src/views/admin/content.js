@@ -13,7 +13,7 @@ import { pageUrl } from "../../modules/content.js";
 /* --------------------------------- pages ---------------------------------- */
 
 export function renderPageList({ pages, csrf, flash = null }) {
-  return `${flash || ""}
+  return `
   <div class="toolbar"><p class="muted">${pages.length} page${pages.length === 1 ? "" : "s"}</p>${button({ label: "New page", href: "/admin/pages/new", variant: "primary", size: "sm", icon: "plus" })}</div>
   ${pages.length ? `<div class="table-wrap card"><table class="table table-hover">
     <thead><tr><th>Page</th><th>URL</th><th>Sections</th><th>Status</th><th>Updated</th><th></th></tr></thead>
@@ -30,7 +30,7 @@ export function renderPageList({ pages, csrf, flash = null }) {
 
 export function renderPageEditor({ page = null, csrf, flash = null, error = "" }) {
   const p = page || { title: "", slug: "", status: "draft", sections: [], is_home: 0 };
-  return `${flash || ""}${error ? `<div class="flash flash-error">${icon("help", { size: 18 })}<span>${esc(error)}</span></div>` : ""}
+  return `${error ? `<div class="flash flash-error">${icon("help", { size: 18 })}<span>${esc(error)}</span></div>` : ""}
   <div class="editor-layout">
     <div>
       <section class="card"><div class="card-pad">
@@ -151,14 +151,14 @@ export function renderNav({ items, csrf, flash = null }) {
       <button class="btn btn-secondary btn-sm" type="submit">Add link</button>
     </form></div>
   </section>`;
-  return `${flash || ""}${table("header", "Header navigation")}${table("footer", "Footer links")}
+  return `${table("header", "Header navigation")}${table("footer", "Footer links")}
   <div class="notice">Catalog, services, booking and contact links appear automatically when their modules are enabled — you do not need to add them here.</div>`;
 }
 
 /* ---------------------------------- FAQs ---------------------------------- */
 
 export function renderFaqs({ faqs, csrf, flash = null }) {
-  return `${flash || ""}
+  return `
   <section class="card"><div class="card-head"><h2>Questions</h2><small class="muted">Shown in FAQ sections and on the FAQ page.</small></div>
     ${faqs.length ? faqs.map((f) => `<form method="post" action="/admin/faqs/${esc(f.id)}" class="faq-edit">
       ${csrfField(csrf)}
@@ -183,7 +183,7 @@ export function renderFaqs({ faqs, csrf, flash = null }) {
 }
 
 export function renderTestimonials({ items, csrf, flash = null }) {
-  return `${flash || ""}
+  return `
   <section class="card"><div class="card-head"><h2>Testimonials</h2></div>
     ${items.length ? items.map((t) => `<form method="post" action="/admin/testimonials/${esc(t.id)}" class="faq-edit">
       ${csrfField(csrf)}

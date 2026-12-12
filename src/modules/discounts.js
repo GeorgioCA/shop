@@ -67,6 +67,12 @@ export function useDiscount(code) {
   db.prepare("UPDATE discounts SET uses = uses + 1 WHERE upper(code) = upper(?)").run(code);
 }
 
+// Pending orders that expire or are cancelled without payment give the use
+// back, so max_uses counts genuine redemptions only.
+export function releaseDiscountUse(code) {
+  db.prepare("UPDATE discounts SET uses = MAX(0, uses - 1) WHERE upper(code) = upper(?) AND uses > 0").run(code);
+}
+
 export function toggleDiscount(discountId, active) {
   db.prepare("UPDATE discounts SET active = ? WHERE id = ?").run(active ? 1 : 0, discountId);
 }

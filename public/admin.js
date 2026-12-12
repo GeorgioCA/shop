@@ -24,6 +24,15 @@
     }
   }, true);
 
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  /* --------------------------- select on focus --------------------------- */
+  // Replaces the old inline onfocus="this.select()", which the site's own CSP
+  // (script-src without unsafe-inline) silently blocks.
+  document.addEventListener("focusin", (e) => {
+    if (e.target.matches("[data-select-on-focus]")) e.target.select();
+  });
+
   /* --------------------------- upload inline ----------------------------- */
   document.addEventListener("change", async (e) => {
     const input = e.target.closest("[data-upload-for]");
@@ -41,7 +50,9 @@
       if (!res.ok) throw new Error(data.error || "Upload failed.");
       if (target) target.value = data.filename;
       if (preview) {
-        preview.innerHTML = `<img src="${data.url}" alt="">`;
+        // data.url is server-generated today; escape anyway so a future change
+        // (e.g. echoing original_name) cannot become stored XSS here.
+        preview.innerHTML = `<img src="${esc(data.url)}" alt="">`;
         preview.style.display = "grid";
       }
     } catch (err) {

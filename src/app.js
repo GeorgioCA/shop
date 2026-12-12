@@ -4,7 +4,7 @@ import { db } from "./core/db.js";
 import { config } from "./core/config.js";
 import { isEnabled } from "./core/modules.js";
 import { attachUser, sameOrigin } from "./core/auth.js";
-import { requestId, notFound, errorHandler, noStore } from "./core/http.js";
+import { requestId, notFound, errorHandler, noStore, gzip, publicOrigin } from "./core/http.js";
 import { publicDir } from "./core/assets.js";
 import { UPLOAD_DIR } from "./core/media.js";
 import { constructEvent, stripeConfigured, helcimAvailable, helcimConfigured, verifyHelcimWebhook } from "./core/payments.js";
@@ -40,6 +40,7 @@ export function createApp() {
   app.disable("x-powered-by");
 
   app.use(requestId);
+  app.use(gzip);
   // Every rendered script tag carries this nonce; the CSP below enforces it.
   app.use((_req, res, next) => {
     res.locals.nonce = crypto.randomBytes(16).toString("base64");
@@ -81,10 +82,14 @@ export function createApp() {
         const session = event.data.object;
         if (session.payment_status !== "paid") return res.json({ received: true });
         const order = getOrder(session.metadata?.order_number || session.client_reference_id);
-        if (order) {
+        if (order && order.payment_status !== "paid") {
           markPaid(order.id, { stripeSession: session.id });
           const paid = getOrder(order.id);
-          sendOrderConfirmation(paid, paid.items, `${process.env.PUBLIC_BASE_URL || ""}/order/${paid.token}`);
+          // Only the unpaid→paid transition emails the customer; duplicate
+          // webhook deliveries (Stripe retries) must not resend confirmations.
+          if (paid?.payment_status === "paid") {
+            sendOrderConfirmation(paid, paid.items, `${publicOrigin(req)}/order/${paid.token}`);
+          }
         }
       }
       res.json({ received: true });

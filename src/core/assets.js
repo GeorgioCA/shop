@@ -13,8 +13,15 @@ const hashes = new Map();
 export function asset(file) {
   const name = String(file).replace(/^\//, "");
   if (!hashes.has(name)) {
+    // Contain the read inside public/: the same discipline db.js applies to SQL
+    // identifiers — a future caller must not be able to pass user data here.
+    const resolved = path.resolve(PUBLIC_DIR, name);
+    if (!resolved.startsWith(PUBLIC_DIR + path.sep) && resolved !== PUBLIC_DIR) {
+      hashes.set(name, "blocked");
+      return `/${name}?v=blocked`;
+    }
     try {
-      const buf = fs.readFileSync(path.join(PUBLIC_DIR, name));
+      const buf = fs.readFileSync(resolved);
       hashes.set(name, crypto.createHash("sha256").update(buf).digest("hex").slice(0, 10));
     } catch {
       hashes.set(name, "dev");

@@ -261,7 +261,8 @@ export function addClosure({ starts_at, ends_at, reason = "" }) {
 }
 
 export function deleteClosure(closureId) {
-  db.prepare("DELETE FROM closures WHERE id = ?").run(closureId);
+  const info = db.prepare("DELETE FROM closures WHERE id = ?").run(String(closureId));
+  return info.changes > 0;
 }
 
 export { availabilityWindow as window, DAY_KEYS, minutesToHhmm, localParts };

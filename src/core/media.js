@@ -62,6 +62,9 @@ function safeSvg(buffer) {
   if (/<\s*(script|foreignObject|iframe|object|embed|animate|animateTransform|animateMotion|set|handler)\b/i.test(text)) {
     throw new Error("SVG files with scripts or animation are not allowed.");
   }
+  // Processing instructions (<?xml-stylesheet …?>) and DOCTYPEs can pull in
+  // external resources or expand entities; ban both outright.
+  if (/<\?|<!DOCTYPE/i.test(text)) throw new Error("SVG processing instructions and DOCTYPEs are not allowed.");
   if (/\son\w+\s*=/i.test(text)) throw new Error("SVG files with event handlers are not allowed.");
   if (/javascript:|data:text\/html|vbscript:/i.test(text)) throw new Error("SVG links are not allowed.");
   // Every href — quoted or not — must be a same-file fragment ("#id").
@@ -119,7 +122,14 @@ export async function saveUpload(file, { alt = "" } = {}) {
     alt: str(alt, 200),
     created_at: nowIso()
   };
-  insert("media", row);
+  try {
+    insert("media", row);
+  } catch (err) {
+    // The file is already on disk but unregistered — remove it so uploads
+    // cannot leave orphan files behind on a failed insert.
+    try { fs.unlinkSync(mediaPath(filename)); } catch { /* ignore */ }
+    throw err;
+  }
   return row;
 }
 
@@ -128,15 +138,18 @@ export function updateMedia(mediaId, { alt }) {
 }
 
 // Refuse to delete an image that a page, product, service or theme still points at.
-export function mediaUsage(filename) {
-  if (!filename) return [];
-  const like = `%${filename}%`;
+// References may hold the media id (m_x) or its filename (m_x.webp); the id is
+// always a prefix of the filename, so one substring match covers both.
+export function mediaUsage(fileRef) {
+  if (!fileRef) return [];
+  // Escape LIKE wildcards (ids contain "_") so "m_x" cannot match "m_xtra…".
+  const like = `%${String(fileRef).replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
   const checks = [
-    ["products", "SELECT COUNT(*) AS n FROM products WHERE image LIKE ? OR gallery LIKE ?", [like, like]],
-    ["services", "SELECT COUNT(*) AS n FROM services WHERE image LIKE ?", [like]],
-    ["pages", "SELECT COUNT(*) AS n FROM pages WHERE sections LIKE ? OR seo_image LIKE ?", [like, like]],
-    ["theme", "SELECT COUNT(*) AS n FROM settings WHERE key = 'theme' AND value LIKE ?", [like]],
-    ["testimonials", "SELECT COUNT(*) AS n FROM testimonials WHERE image LIKE ?", [like]]
+    ["products", "SELECT COUNT(*) AS n FROM products WHERE image LIKE ? ESCAPE '\\' OR gallery LIKE ? ESCAPE '\\'", [like, like]],
+    ["services", "SELECT COUNT(*) AS n FROM services WHERE image LIKE ? ESCAPE '\\'", [like]],
+    ["pages", "SELECT COUNT(*) AS n FROM pages WHERE sections LIKE ? ESCAPE '\\' OR seo_image LIKE ? ESCAPE '\\'", [like, like]],
+    ["theme", "SELECT COUNT(*) AS n FROM settings WHERE key = 'theme' AND value LIKE ? ESCAPE '\\'", [like]],
+    ["testimonials", "SELECT COUNT(*) AS n FROM testimonials WHERE image LIKE ? ESCAPE '\\'", [like]]
   ];
   const used = [];
   for (const [label, sql, params] of checks) {
@@ -148,10 +161,12 @@ export function mediaUsage(filename) {
 export function deleteMedia(mediaId) {
   const row = getMedia(mediaId);
   if (!row) return { ok: false, error: "Image not found." };
-  const used = mediaUsage(row.filename);
+  const used = mediaUsage(row.id);
   if (used.length) return { ok: false, error: `Still used by ${used.join(", ")}. Remove those references first.` };
-  try { fs.unlinkSync(mediaPath(row.filename)); } catch { /* already gone */ }
+  // The registry row goes first: a failed unlink leaves an orphan file (harm-
+  // less, unreferenced) rather than a row pointing at a missing file.
   db.prepare("DELETE FROM media WHERE id = ?").run(mediaId);
+  try { fs.unlinkSync(mediaPath(row.filename)); } catch { /* already gone */ }
   return { ok: true };
 }
 

@@ -9,7 +9,7 @@ const moneyFmt = (c) => money(c, config().business.currency, config().business.l
 
 export function renderBookingList({ bookings, date, status = "all", csrf, flash = null, closures = [] }) {
   const tz = config().business.timezone;
-  return `${flash || ""}
+  return `
   <div class="toolbar">
     <div class="date-nav">
       <a class="btn btn-ghost btn-sm" href="/admin/bookings?date=${esc(addDays(date, -1))}" aria-label="Previous day">${icon("chevron", { size: 16, cls: "flip" })}</a>

@@ -12,7 +12,7 @@ const moneyFmt = (c) => money(c, config().business.currency, config().business.l
 
 export function renderProductList({ products, categories, query = "", csrf, total = 0, pager = null, flash = null }) {
   const byId = new Map(categories.map((c) => [c.id, c.name]));
-  return `${flash || ""}
+  return `
   <div class="toolbar">
     <form method="get" action="/admin/products" class="toolbar-search">
       <label class="search">${icon("help", { size: 16 })}<input class="input input-sm" type="search" name="q" value="${esc(query)}" placeholder="Search products"></label>

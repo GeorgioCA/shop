@@ -174,11 +174,12 @@ export function toggleProductFlag(productId, flag, value) {
 }
 
 export function adjustStock(productId, delta) {
-  db.prepare("UPDATE products SET stock = MAX(0, stock + ?) WHERE id = ?").run(Number(delta) || 0, productId);
-  const p = getProduct(productId);
-  if (p && p.track_stock && p.stock === 0 && !p.sold_out) {
-    db.prepare("UPDATE products SET sold_out = 1 WHERE id = ?").run(productId);
-  }
+  const amount = Number(delta) || 0;
+  // sold_out follows stock in both directions: restocking clears the flag, or
+  // a product that sold out would stay unsellable after new inventory arrives.
+  db.prepare(
+    "UPDATE products SET stock = MAX(0, stock + ?), sold_out = CASE WHEN MAX(0, stock + ?) > 0 THEN 0 ELSE sold_out END WHERE id = ?"
+  ).run(amount, amount, productId);
   return getProduct(productId);
 }
 

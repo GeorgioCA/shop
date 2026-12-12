@@ -397,9 +397,13 @@ export const schemaVersion = () => db.prepare("PRAGMA user_version").get().user_
 // sequence inside the callback cannot interleave with another writer. Use it
 // wherever a transaction re-validates state that was read outside (e.g. booking slots).
 export function tx(fn, mode = "DEFERRED") {
+  if (typeof fn !== "function") throw new TypeError("tx() needs a function.");
   db.exec(`BEGIN ${mode === "IMMEDIATE" ? "IMMEDIATE" : "DEFERRED"}`);
   try {
     const out = fn();
+    // An async callback would commit before its work settles and the catch
+    // would never see the rejection — fail loudly instead.
+    if (out && typeof out.then === "function") throw new TypeError("tx() does not support async callbacks; use sync statements.");
     db.exec("COMMIT");
     return out;
   } catch (err) {

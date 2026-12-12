@@ -385,9 +385,12 @@ textarea.input { resize: vertical; line-height: 1.5; }
 .cart-drawer {
   position: fixed; top: 0; right: 0; bottom: 0; width: min(420px, 100%); z-index: 70;
   background: var(--c-surface); display: flex; flex-direction: column;
-  transform: translateX(102%); transition: transform .25s ease; box-shadow: var(--shadow);
+  transform: translateX(102%); transition: transform .25s ease, visibility 0s .25s; box-shadow: var(--shadow);
+  /* transform alone leaves the drawer's controls in the tab order while it is
+     aria-hidden; visibility removes it from focus order once the slide ends. */
+  visibility: hidden;
 }
-.cart-drawer.is-open { transform: translateX(0); }
+.cart-drawer.is-open { transform: translateX(0); visibility: visible; transition: transform .25s ease; }
 .cart-head { display: flex; justify-content: space-between; align-items: center; padding: 1.1rem 1.2rem; border-bottom: 1px solid var(--c-border); }
 .cart-head h2 { margin: 0; font-size: 1.2rem; }
 .cart-body { flex: 1; overflow-y: auto; padding: 0 1.2rem; }

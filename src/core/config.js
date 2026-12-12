@@ -5,9 +5,11 @@
 //  - Every business value lives in `settings` as one JSON row per namespace.
 //  - Reads never touch process.env at render time; env only seeds first boot.
 //  - Unknown keys and invalid values are rejected, never silently stored.
+//    (Numeric fields are the pragmatic exception: garbage becomes the field's
+//    default so a broken value can never break the store.)
 
 import { db, settingRow, writeSetting } from "./db.js";
-import { bool, emailOk, int, num, parseCents, str, nowIso, urlOk } from "./util.js";
+import { bool, emailOk, int, num, parseCents, str, nowIso, urlOk, hhmmToMinutes } from "./util.js";
 
 export const DAYS = [
   ["mon", "Monday"],
@@ -207,8 +209,16 @@ export const SCHEMA = {
 function coerceOne(field, value, key) {
   switch (field.type) {
     case "text":
-    case "textarea":
-      return str(value, field.max ?? 5000);
+    case "textarea": {
+      const v = str(value, field.max ?? 5000);
+      // Time zones reach Intl as a raw option; an invalid IANA name would make
+      // every date/hours render throw, so validate it at the door.
+      if (key === "timezone" && v) {
+        try { new Intl.DateTimeFormat("en-US", { timeZone: v }); }
+        catch { throw new Error(`${field.label} must be a valid IANA name, e.g. America/Toronto.`); }
+      }
+      return v;
+    }
     case "email": {
       const v = str(value, 160).toLowerCase();
       if (v && !emailOk(v)) throw new Error(`${field.label} must be a valid email address.`);
@@ -250,8 +260,8 @@ function coerceOne(field, value, key) {
       const out = {};
       for (const [day] of DAYS) {
         const src = value?.[day] ?? {};
-        const open = /^\d{2}:\d{2}$/.test(String(src.open)) ? String(src.open) : (field.default?.[day]?.open ?? "09:00");
-        const close = /^\d{2}:\d{2}$/.test(String(src.close)) ? String(src.close) : (field.default?.[day]?.close ?? "17:00");
+        const open = hhmmToMinutes(src.open) !== null ? String(src.open) : (field.default?.[day]?.open ?? "09:00");
+        const close = hhmmToMinutes(src.close) !== null ? String(src.close) : (field.default?.[day]?.close ?? "17:00");
         out[day] = { closed: bool(src.closed) ? 1 : 0, open, close };
       }
       return out;
@@ -311,13 +321,17 @@ function envSeed() {
 
 export function loadConfig() {
   const seed = envSeed();
+  const setupCompleted = settingRow("setup")?.completed;
   const out = {};
   for (const ns of NAMESPACES) {
     const stored = settingRow(ns) || {};
     out[ns] = { ...defaultsFor(ns), ...stored };
     if (seed[ns]) {
-      // Environment seeds a name only before the business has ever been configured.
-      if (!out.setup?.completed) out[ns] = { ...out[ns], ...seed[ns] };
+      // Environment seeds a name only before the business has ever been
+      // configured. The setup row is read up front: inside this loop `out.setup`
+      // would still be undefined (setup sorts last), and env values would keep
+      // overriding admin-saved settings forever.
+      if (!setupCompleted) out[ns] = { ...out[ns], ...seed[ns] };
     }
   }
   // Guard against a hand-edited JSON row producing a broken render.
@@ -345,11 +359,6 @@ export function saveConfig(namespace, patch, { reload = true } = {}) {
   writeSetting(namespace, next);
   if (reload) loadConfig();
   return next;
-}
-
-export function saveNamespaceObject(namespace, value) {
-  writeSetting(namespace, value);
-  loadConfig();
 }
 
 export const isSetupComplete = () => !!config().setup.completed;
@@ -388,8 +397,15 @@ export function openDays() {
 }
 
 export function todayHours(tz = config().business.timezone) {
-  const idx = new Date().toLocaleDateString("en-US", { timeZone: tz, weekday: "short" });
   const map = { Mon: "mon", Tue: "tue", Wed: "wed", Thu: "thu", Fri: "fri", Sat: "sat", Sun: "sun" };
+  let idx = "";
+  try {
+    idx = new Date().toLocaleDateString("en-US", { timeZone: tz, weekday: "short" });
+  } catch {
+    // An invalid IANA zone throws a RangeError; fall back to UTC instead of
+    // failing every page that renders opening hours.
+    idx = new Date().toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short" });
+  }
   const key = map[idx] || "mon";
   return { key, ...config().hours.hours[key] };
 }

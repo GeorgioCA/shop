@@ -6,7 +6,7 @@ import fs from "node:fs";
 import { db, audit, tx } from "../core/db.js";
 import { config, SCHEMA, saveConfig, markSetupComplete, isSetupComplete, DAYS } from "../core/config.js";
 import { isEnabled, allModules, setModuleEnabled, MODULE_MAP } from "../core/modules.js";
-import { attachUser, requireAuth, requirePermission, can, verifyLogin, countUsers, createUser, getUser,
+import { attachUser, requireAuth, adminContext, requirePermission, can, verifyLogin, countUsers, createUser, getUser,
   listUsers, updateUser, setUserPassword, deleteUser, setSessionCookie, clearSessionCookie, verifyCsrf, ROLES, sameOrigin } from "../core/auth.js";
 import { setFlash, popFlash, noStore, asyncHandler, rateLimit, bodyBool } from "../core/http.js";
 import { esc, money, fmtDate, int, str, safeNext } from "../core/util.js";
@@ -90,7 +90,7 @@ firstRun.post("/", sameOrigin, rateLimit({ windowMs: 60_000, max: 6 }), (req, re
 
 // Everything below requires a session, except the login routes above.
 const protectedRoutes = express.Router();
-protectedRoutes.use(requireAuth);
+protectedRoutes.use(adminContext);
 protectedRoutes.use((req, res, next) => {
   if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
   // Multipart bodies are parsed by multer inside the route, so the hidden token
@@ -312,7 +312,14 @@ protectedRoutes.post("/media/upload", requirePermission("media.manage"), upload.
 }));
 
 protectedRoutes.post("/media/:id", requirePermission("media.manage"), (req, res) => {
+  const row = getMedia(req.params.id);
+  if (!row) {
+    setFlash(res, "error", "Image not found.");
+    return res.redirect("/admin/media");
+  }
   updateMedia(req.params.id, { alt: req.body?.alt });
+  audit(req.user, "media.update", "media", req.params.id, row.filename, req.ip);
+  setFlash(res, "success", "Image saved.");
   res.redirect("/admin/media");
 });
 
@@ -362,6 +369,7 @@ protectedRoutes.post("/users/:id/toggle", requirePermission("users.manage"), (re
   if (!user) return res.redirect("/admin/users");
   try {
     updateUser(user.id, { active: !user.active }, req.user);
+    audit(req.user, user.active ? "user.disable" : "user.enable", "user", user.id, "", req.ip);
     setFlash(res, "success", user.active ? "User disabled." : "User enabled.");
   } catch (err) {
     setFlash(res, "error", err.message);

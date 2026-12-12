@@ -8,9 +8,9 @@ import { isEnabled } from "../core/modules.js";
 import { loyaltySettings } from "./loyalty.js";
 import { nowIso, str, int, paginate, money, randToken, localDateStr, zonedToUtc } from "../core/util.js";
 import { getProduct } from "./catalog.js";
-import { evaluateDiscount, useDiscount } from "./discounts.js";
+import { evaluateDiscount, useDiscount, releaseDiscountUse } from "./discounts.js";
 import { upsertCustomer } from "./customers.js";
-import { awardPoints, revokePointsForOrder } from "./loyalty.js";
+import { awardPoints, revokePointsForOrder, returnRedeemedPoints, reRedeemPoints } from "./loyalty.js";
 import { helcimPaymentMatches, helcimTransaction } from "../core/payments.js";
 
 export const ORDER_STATUSES = ["pending", "confirmed", "ready", "completed", "cancelled"];
@@ -84,7 +84,11 @@ export function quote({ items = [], fulfilment = "pickup", tipCents = 0, code = 
     const available = db.prepare("SELECT COALESCE(SUM(points),0) AS n FROM loyalty_ledger WHERE customer_id = ?").get(customer.id).n;
     const cap = Math.floor(Math.max(0, subtotal - discountCents) * Math.min(100, Math.max(0, maxRedeemPercent)) / 100);
     pointsCents = Math.min(cap, Math.floor(Math.min(int(pointsToUse, { min: 0, fallback: 0 }), available) / 100) * per100);
-    pointsUsed = Math.ceil(pointsCents / per100) * 100;
+    // Round the debit down to whole redemption units and re-derive the discount
+    // from it, so the customer is never debited more points than the value
+    // they receive (the cap can land between multiples of per100).
+    pointsUsed = Math.floor(pointsCents / per100) * 100;
+    pointsCents = (pointsUsed / 100) * per100;
   }
 
   let deliveryCents = 0;
@@ -243,7 +247,12 @@ export function listOrders({ status = "", payment = "", search = "", from = "", 
   if (status && status !== "all") { where.push("status = ?"); params.push(status); }
   if (payment && payment !== "all") { where.push("payment_status = ?"); params.push(payment); }
   if (from) { where.push("created_at >= ?"); params.push(from); }
-  if (to) { where.push("created_at <= ?"); params.push(to); }
+  if (to) {
+    // A bare date would exclude the whole last day lexically ("2026-01-31T…"
+    // compares greater than "2026-01-31"); close the range at end of day.
+    where.push("created_at <= ?");
+    params.push(/T\d{2}:/.test(String(to)) ? to : `${to}T23:59:59.999Z`);
+  }
   if (search) { where.push("(number LIKE ? OR name LIKE ? OR email LIKE ?)"); params.push(`%${search}%`, `%${search}%`, `%${search}%`); }
   const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
   const total = db.prepare(`SELECT COUNT(*) AS n FROM orders ${clause}`).get(...params).n;
@@ -262,7 +271,20 @@ export function setOrderStatus(orderId, status) {
   const order = getOrder(orderId);
   if (!order) throw new Error("Order not found.");
   if (order.status === "cancelled" && status !== "cancelled") throw new Error("A cancelled order cannot be reopened.");
-  if (status === "cancelled" && order.status !== "cancelled") releaseStock(order.id);
+  if (status === "cancelled" && order.status !== "cancelled") {
+    // Cancellation must not partially apply: stock, redeemed points and the
+    // discount use all go back together or not at all.
+    tx(() => {
+      releaseStock(order.id);
+      db.prepare("UPDATE orders SET status = ?, updated_at = ? WHERE id = ?").run(status, nowIso(), order.id);
+      // An order that was never paid releases what checkout reserved for it.
+      if (order.payment_status !== "paid") {
+        returnRedeemedPoints(order.id);
+        if (order.discount_code) releaseDiscountUse(order.discount_code);
+      }
+    });
+    return getOrder(order.id);
+  }
   db.prepare("UPDATE orders SET status = ?, updated_at = ? WHERE id = ?").run(status, nowIso(), order.id);
   return getOrder(order.id);
 }
@@ -271,21 +293,40 @@ export function markPaid(orderId, { stripeSession = null, reference = null } = {
   const order = getOrder(orderId);
   if (!order) throw new Error("Order not found.");
   if (order.payment_status === "paid") return order;
+  // A refunded order stays refunded: a duplicate webhook must not re-mark it
+  // paid and re-award points. Re-open it explicitly first.
+  if (order.payment_status === "refunded") return order;
   // A cancelled order can still be paid (late webhook, pay-at-door after
-  // cancellation); money arrived, so it becomes confirmed rather than staying cancelled.
-  db.prepare(
-    "UPDATE orders SET payment_status = 'paid', paid_at = ?, status = CASE WHEN status IN ('pending','cancelled') THEN 'confirmed' ELSE status END, stripe_session = COALESCE(?, stripe_session), payment_reference = COALESCE(?, payment_reference), updated_at = ? WHERE id = ?"
-  ).run(nowIso(), stripeSession, reference, nowIso(), order.id);
-  if (order.customer_id) awardPoints(order.customer_id, order.total_cents, order.id);
-  return getOrder(order.id);
+  // cancellation); money arrived, so it becomes confirmed rather than staying
+  // cancelled. Everything the cancellation gave back — stock and redeemed
+  // points — is taken again, in the same transaction as the status change.
+  return tx(() => {
+    db.prepare(
+      "UPDATE orders SET payment_status = 'paid', paid_at = ?, status = CASE WHEN status IN ('pending','cancelled') THEN 'confirmed' ELSE status END, stripe_session = COALESCE(?, stripe_session), payment_reference = COALESCE(?, payment_reference), updated_at = ? WHERE id = ?"
+    ).run(nowIso(), stripeSession, reference, nowIso(), order.id);
+    if (order.status === "cancelled") {
+      reserveStock(orderItems(order.id).map((it) => ({ ...it, options: jsonParse(it.options, {}) })));
+      reRedeemPoints(order.id);
+    }
+    if (order.customer_id) awardPoints(order.customer_id, order.total_cents, order.id);
+    return getOrder(order.id);
+  });
 }
 
 export function markRefunded(orderId) {
   const order = getOrder(orderId);
   if (!order) throw new Error("Order not found.");
-  db.prepare("UPDATE orders SET payment_status = 'refunded', updated_at = ? WHERE id = ?").run(nowIso(), orderId);
-  // Points earned on a refunded order are taken back off the ledger.
-  revokePointsForOrder(orderId);
+  if (order.payment_status !== "paid") throw new Error("Only paid orders can be refunded.");
+  // Refund, stock return and point reversal are one unit: a crash between them
+  // must not leave a refunded order still holding stock.
+  tx(() => {
+    db.prepare("UPDATE orders SET payment_status = 'refunded', updated_at = ? WHERE id = ?").run(nowIso(), orderId);
+    // The goods come back with a refund.
+    releaseStock(order.id);
+    // Points earned on a refunded order are taken back off the ledger.
+    revokePointsForOrder(orderId);
+  });
+  return getOrder(orderId);
 }
 
 export function setOrderNotes(orderId, { admin_notes }) {
@@ -308,6 +349,16 @@ export async function confirmHelcimTransaction(transactionId) {
     return null;
   }
   if (order.payment_status === "paid") return getOrder(order.id);
+  // One payment can only ever pay one order: reject a transaction id already
+  // recorded against a different order. Transactions created outside a web
+  // checkout (POS, virtual terminal) carry no invoice number and would
+  // otherwise be replayable across any order with a matching total.
+  const clash = db.prepare("SELECT number FROM orders WHERE payment_reference = ? AND id != ?")
+    .get(String(transaction.transactionId), order.id);
+  if (clash) {
+    console.error(`[helcim] replay blocked: transaction ${transactionId} already paid ${clash.number}`);
+    return null;
+  }
   const paid = markPaid(order.id, { reference: String(transaction.transactionId) });
   return paid;
 }

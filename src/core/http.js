@@ -1,6 +1,7 @@
 // HTTP plumbing shared by admin and site routers.
 
 import crypto from "node:crypto";
+import zlib from "node:zlib";
 import { esc } from "./util.js";
 
 /* ---------------------------------- flash -------------------------------- */
@@ -74,6 +75,43 @@ export function noStore(_req, res, next) {
   next();
 }
 
+/* -------------------------------- compression ----------------------------- */
+
+const COMPRESSIBLE = /text\/html|text\/css|text\/plain|application\/json|text\/javascript|image\/svg\+xml/;
+const MIN_GZIP = 1024;
+
+/**
+ * Buffered-response gzip. The pages this app renders are text-heavy (HTML,
+ * JSON) and benefit far more than the bandwidth cost. Static assets keep their
+ * immutable long cache and are served by express.static untouched.
+ */
+export function gzip(req, res, next) {
+  if (!/\bgzip\b/i.test(String(req.headers["accept-encoding"] || ""))) return next();
+  if (req.method === "HEAD") return next();
+  const originalSend = res.send;
+  res.send = function gzipSend(body) {
+    try {
+      // Express derives text/html from a string body only *inside* send, so a
+      // missing header on a string means HTML; a real header is authoritative.
+      let type = String(res.getHeader("Content-Type") || "");
+      if (!type && typeof body === "string") type = "text/html";
+      if (!COMPRESSIBLE.test(type)) return originalSend.call(this, body);
+      if (typeof body !== "string" && !Buffer.isBuffer(body)) return originalSend.call(this, body);
+      const buf = Buffer.isBuffer(body) ? body : Buffer.from(body);
+      if (buf.length < MIN_GZIP) return originalSend.call(this, body);
+      const gz = zlib.gzipSync(buf);
+      res.setHeader("Content-Encoding", "gzip");
+      res.setHeader("Vary", "Accept-Encoding");
+      res.setHeader("Content-Length", gz.length);
+      return originalSend.call(this, gz);
+    } catch {
+      // Compression must never be the reason a page fails.
+      return originalSend.call(this, body);
+    }
+  };
+  next();
+}
+
 // Request id makes a support email actionable without exposing a stack trace.
 export function requestId(req, res, next) {
   req.id = crypto.randomBytes(6).toString("hex");
@@ -110,10 +148,34 @@ export function errorHandler(err, req, res, _next) {
   );
 }
 
+/* ------------------------------- origin helpers --------------------------- */
+
+/**
+ * The public origin for links in emails and payment returns. When
+ * PUBLIC_BASE_URL is set it always wins: the Host header is client-controlled
+ * and must not decide where customers are told to pay or return.
+ */
+export const publicOrigin = (req) =>
+  process.env.PUBLIC_BASE_URL?.trim().replace(/\/+$/, "") || `${req?.protocol || "http"}://${req?.get?.("host") || "localhost"}`;
+
+/**
+ * The request's own referer, but only when it points back at this site's host.
+ * Otherwise the fallback — the header is client-controlled and must never
+ * become an open redirect.
+ */
+export function safeReferer(req, fallback = "") {
+  const ref = req?.get?.("referer");
+  if (!ref) return fallback;
+  try {
+    return new URL(ref).host === req.get("host") ? ref : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 /* ------------------------------ form helpers ----------------------------- */
 
-export const bodyStr = (body, key, max = 500) => String(body?.[key] ?? "").trim().slice(0, max);
-export const bodyBool = (body, key) => {
+export const bodyStr = (body, key, max = 500) => String(body?.[key] ?? "").trim().slice(0, max);export const bodyBool = (body, key) => {
   const v = body?.[key];
   return v === "1" || v === "on" || v === "true" || v === "yes";
 };

@@ -1,7 +1,7 @@
 // Section registry: one definition drives both the admin editor and the
 // renderer. A section is an ordered, typed block of content — not a page builder.
 
-import { str, int, bool, listFromLines, urlOk } from "../core/util.js";
+import { str, int, bool, listFromLines, urlOk, id } from "../core/util.js";
 
 const F = (type, label, extra = {}) => ({ type, label, ...extra });
 
@@ -220,7 +220,9 @@ export function normalizeSection(input) {
   const type = String(input?.type || "");
   const def = SECTION_TYPES[type];
   if (!def) throw new Error(`Unknown section type: ${type || "(blank)"}`);
-  const out = { type, id: str(input.id, 40) || `s_${Math.random().toString(36).slice(2, 9)}` };
+  // Section ids go into admin URLs, so they come from the CSPRNG like every
+  // other identifier (see util.id) — Math.random can collide.
+  const out = { type, id: str(input.id, 40) || id("s_") };
   for (const [key, field] of Object.entries(def.fields)) {
     const value = input[key];
     switch (field.type) {

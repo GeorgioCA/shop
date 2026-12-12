@@ -23,20 +23,31 @@ function fromAddress() {
 export function emailTemplate({ heading, intro, body = "", cta, footer = "" }) {
   const t = config().theme;
   const b = config().business;
-  return `<!doctype html><html><body style="margin:0;background:${t.background};font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:${t.text}">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${t.background};padding:28px 12px">
+  // Theme values land inside style attributes of every customer email. They
+  // are normally coerced to #hex at save time, but a hand-edited settings row
+  // must not become a markup injection vector.
+  const cssColor = (v, fallback) => (/^#[0-9a-f]{6}$/i.test(String(v)) ? String(v) : fallback);
+  const background = cssColor(t.background, "#f7f6f3");
+  const surface = cssColor(t.surface, "#ffffff");
+  const border = cssColor(t.border, "#e7e2d9");
+  const text = cssColor(t.text, "#1c1917");
+  const muted = cssColor(t.muted, "#6b6560");
+  const primary = cssColor(t.primary, "#1f5c4a");
+  const primaryText = cssColor(t.primaryText, "#ffffff");
+  return `<!doctype html><html><body style="margin:0;background:${background};font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:${text}">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${background};padding:28px 12px">
     <tr><td align="center">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:${t.surface};border:1px solid ${t.border};border-radius:14px;overflow:hidden">
-        <tr><td style="padding:22px 26px;border-bottom:1px solid ${t.border}">
-          <div style="font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:${t.muted}">${esc(b.name)}</div>
-          <div style="font-size:22px;font-weight:700;margin-top:6px;color:${t.text}">${esc(heading)}</div>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:${surface};border:1px solid ${border};border-radius:14px;overflow:hidden">
+        <tr><td style="padding:22px 26px;border-bottom:1px solid ${border}">
+          <div style="font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:${muted}">${esc(b.name)}</div>
+          <div style="font-size:22px;font-weight:700;margin-top:6px;color:${text}">${esc(heading)}</div>
         </td></tr>
         <tr><td style="padding:24px 26px;font-size:15px;line-height:1.6">
           ${intro ? `<p style="margin:0 0 16px">${intro}</p>` : ""}
           ${body}
-          ${cta ? `<p style="margin:24px 0 4px"><a href="${esc(cta.url)}" style="display:inline-block;background:${t.primary};color:${t.primaryText};text-decoration:none;padding:12px 22px;border-radius:8px;font-weight:600">${esc(cta.label)}</a></p>` : ""}
+          ${cta ? `<p style="margin:24px 0 4px"><a href="${esc(cta.url)}" style="display:inline-block;background:${primary};color:${primaryText};text-decoration:none;padding:12px 22px;border-radius:8px;font-weight:600">${esc(cta.label)}</a></p>` : ""}
         </td></tr>
-        <tr><td style="padding:16px 26px;border-top:1px solid ${t.border};font-size:12px;color:${t.muted}">
+        <tr><td style="padding:16px 26px;border-top:1px solid ${border};font-size:12px;color:${muted}">
           ${footer || esc([b.address1, b.city, b.region].filter(Boolean).join(" · "))}
         </td></tr>
       </table>

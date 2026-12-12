@@ -1,7 +1,8 @@
 // Admin: pages, sections, navigation and editorial content.
 
 import express from "express";
-import { requireAuth, requirePermission, verifyCsrf } from "../core/auth.js";
+import { adminContext, requirePermission, verifyCsrf, originAllowed } from "../core/auth.js";
+import { audit } from "../core/db.js";
 import { setFlash, popFlash, noStore, bodyBool } from "../core/http.js";
 import { str } from "../core/util.js";
 import { adminLayout } from "../views/layout.js";
@@ -13,10 +14,10 @@ import { sectionFromForm } from "../content/sections.js";
 import { renderPageList, renderPageEditor, renderSectionEditor, renderNav, renderFaqs, renderTestimonials } from "../views/admin/content.js";
 
 export const contentAdmin = express.Router();
-contentAdmin.use(noStore, requireAuth);
+contentAdmin.use(noStore, adminContext);
 contentAdmin.use((req, res, next) => {
   if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
-  if (!verifyCsrf(req)) return res.status(403).send("Session expired. Refresh the page and try again.");
+  if (!verifyCsrf(req) || !originAllowed(req)) return res.status(403).send("Session expired. Refresh the page and try again.");
   next();
 });
 
@@ -40,6 +41,7 @@ contentAdmin.get("/pages/new", requirePermission("content.manage"), (req, res) =
 contentAdmin.post("/pages", requirePermission("content.manage"), (req, res) => {
   try {
     const page = savePage(req.body);
+    audit(req.user, "content.page.create", "page", page.id, page.title, req.ip);
     setFlash(res, "success", "Page created. Add sections below.");
     res.redirect(`/admin/pages/${page.id}`);
   } catch (err) {
@@ -58,6 +60,7 @@ contentAdmin.post("/pages/:id", requirePermission("content.manage"), (req, res, 
   if (!page) return next();
   try {
     const saved = savePage({ ...req.body, id: page.id });
+    audit(req.user, "content.page.update", "page", saved.id, saved.title, req.ip);
     setFlash(res, "success", "Page saved.");
     res.redirect(`/admin/pages/${saved.id}`);
   } catch (err) {
@@ -67,7 +70,9 @@ contentAdmin.post("/pages/:id", requirePermission("content.manage"), (req, res, 
 
 contentAdmin.post("/pages/:id/delete", requirePermission("content.manage"), (req, res, next) => {
   try {
+    const page = getPage(req.params.id);
     deletePage(req.params.id);
+    audit(req.user, "content.page.delete", "page", req.params.id, page?.title || "", req.ip);
     setFlash(res, "success", "Page deleted.");
     res.redirect("/admin/pages");
   } catch (err) {
@@ -80,8 +85,10 @@ contentAdmin.post("/pages/:id/delete", requirePermission("content.manage"), (req
 
 contentAdmin.post("/pages/:id/sections", requirePermission("content.manage"), (req, res) => {
   try {
-    const page = addSection(req.params.id, String(req.body?.type || ""));
+    const type = String(req.body?.type || "");
+    const page = addSection(req.params.id, type);
     const created = page[page.length - 1];
+    audit(req.user, "content.section.add", "page", req.params.id, `${type}`, req.ip);
     setFlash(res, "success", "Section added. Edit it to add content.");
     res.redirect(`/admin/pages/${req.params.id}/sections/${created.id}`);
   } catch (err) {
@@ -106,6 +113,7 @@ contentAdmin.post("/pages/:id/sections/:sid", requirePermission("content.manage"
   if (!page || !section) return next();
   try {
     saveSection(page.id, section.id, sectionFromForm(section.type, req.body));
+    audit(req.user, "content.section.update", "page", page.id, section.type, req.ip);
     setFlash(res, "success", "Section saved. Changes are live.");
     res.redirect(`/admin/pages/${page.id}`);
   } catch (err) {
@@ -117,12 +125,18 @@ contentAdmin.post("/pages/:id/sections/:sid", requirePermission("content.manage"
 });
 
 contentAdmin.post("/pages/:id/sections/:sid/move", requirePermission("content.manage"), (req, res) => {
-  moveSection(req.params.id, req.params.sid, String(req.body?.direction || "down"));
+  try {
+    moveSection(req.params.id, req.params.sid, String(req.body?.direction || "down"));
+    setFlash(res, "success", "Section moved.");
+  } catch (err) {
+    setFlash(res, "error", err.message);
+  }
   res.redirect(`/admin/pages/${req.params.id}`);
 });
 
 contentAdmin.post("/pages/:id/sections/:sid/delete", requirePermission("content.manage"), (req, res) => {
   removeSection(req.params.id, req.params.sid);
+  audit(req.user, "content.section.remove", "page", req.params.id, req.params.sid, req.ip);
   setFlash(res, "success", "Section removed.");
   res.redirect(`/admin/pages/${req.params.id}`);
 });

@@ -115,8 +115,10 @@ export const statusBadge = (status) =>
 
 export function ratingStars(rating, { size = 14 } = {}) {
   const n = Math.max(0, Math.min(5, Number(rating) || 0));
-  return `<span class="stars" aria-label="${n} out of 5">${Array.from({ length: 5 }, (_, i) =>
-    `<span class="${i < Math.round(n) ? "on" : "off"}">${icon("star", { size })}</span>`
+  // role="img" makes the span a labelable image: without it, screen readers
+  // skip the aria-label and announce five unlabeled glyphs as nothing.
+  return `<span class="stars" role="img" aria-label="${esc(String(n))} out of 5">${Array.from({ length: 5 }, (_, i) =>
+    `<span class="${i < Math.round(n) ? "on" : "off"}" aria-hidden="true">${icon("star", { size })}</span>`
   ).join("")}</span>`;
 }
 

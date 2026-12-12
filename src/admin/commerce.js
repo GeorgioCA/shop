@@ -4,8 +4,8 @@ import express from "express";
 import { db } from "../core/db.js";
 import { config } from "../core/config.js";
 import { isEnabled } from "../core/modules.js";
-import { requireAuth, requirePermission, verifyCsrf } from "../core/auth.js";
-import { setFlash, popFlash, noStore, bodyBool, asyncHandler } from "../core/http.js";
+import { adminContext, requirePermission, verifyCsrf, originAllowed } from "../core/auth.js";
+import { setFlash, popFlash, noStore, bodyBool, asyncHandler, safeReferer, publicOrigin } from "../core/http.js";
 import { esc, money, toCsv, localDateStr, nowIso, paginate, int, str, fmtDate, fmtTime, zonedToUtc } from "../core/util.js";
 import { adminLayout } from "../views/layout.js";
 import { listProducts, getProduct, saveProduct, deleteProduct, listCategories, saveCategory, deleteCategory, toggleProductFlag, productStats, suggestSku } from "../modules/catalog.js";
@@ -26,10 +26,11 @@ import { renderBookingList } from "../views/admin/bookings.js";
 import { renderCustomers, renderCustomer, renderInquiries, renderInquiry, renderDiscounts, renderReviews, renderNewsletter } from "../views/admin/system.js";
 
 export const commerce = express.Router();
-commerce.use(noStore, requireAuth);
+commerce.use(noStore, adminContext);
 commerce.use((req, res, next) => {
   if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
-  if (!verifyCsrf(req)) return res.status(403).send("Session expired. Refresh the page and try again.");
+  // Double-submit token plus the same-origin check admin/router.js applies.
+  if (!verifyCsrf(req) || !originAllowed(req)) return res.status(403).send("Session expired. Refresh the page and try again.");
   next();
 });
 
@@ -40,7 +41,7 @@ const view = (req, res, { title, body, active = "", wide = false, subtitle = "",
   }));
 };
 
-const base = (req) => process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get("host")}`;
+const base = (req) => publicOrigin(req);
 
 /* -------------------------------- products -------------------------------- */
 
@@ -258,7 +259,16 @@ commerce.get("/orders", requirePermission("orders.view"), (req, res) => {
 });
 
 commerce.get("/orders.csv", requirePermission("orders.view"), (req, res) => {
-  const { rows } = listOrders({ status: str(req.query.status, 20) || "all", perPage: 5000 });
+  // Export everything that matches the filter, paging through the result set —
+  // a silent per-request cap would quietly truncate the books once a store
+  // grows past it.
+  const status = str(req.query.status, 20) || "all";
+  const rows = [];
+  for (let page = 1; ; page++) {
+    const { rows: chunk, pager } = listOrders({ status, page, perPage: 1000 });
+    rows.push(...chunk);
+    if (!chunk.length || page >= pager.pages) break;
+  }
   const csv = toCsv(rows, [
     { label: "Order", value: (o) => o.number },
     { label: "Date", value: (o) => o.created_at },
@@ -369,7 +379,8 @@ commerce.post("/bookings/:id/status", requirePermission("bookings.manage"), (req
     setBookingStatus(booking.id, String(req.body?.status || ""));
     audit(req.user, "booking.status", "booking", booking.number, String(req.body?.status), req.ip);
     setFlash(res, "success", "Booking updated.");
-    res.redirect(req.get("referer") || "/admin/bookings");
+    // The referer is client-controlled; follow it only when it points back here.
+    res.redirect(safeReferer(req, "/admin/bookings"));
   } catch (err) {
     setFlash(res, "error", err.message);
     res.redirect("/admin/bookings");
@@ -385,8 +396,8 @@ commerce.post("/closures", requirePermission("bookings.manage"), (req, res) => {
 });
 
 commerce.post("/closures/:id/delete", requirePermission("bookings.manage"), (req, res) => {
-  deleteClosure(req.params.id);
-  setFlash(res, "success", "Closure removed.");
+  const removed = deleteClosure(req.params.id);
+  setFlash(res, removed ? "success" : "error", removed ? "Closure removed." : "Closure not found.");
   res.redirect("/admin/bookings#closures");
 });
 
@@ -516,16 +527,16 @@ commerce.post("/reviews/:id/delete", requirePermission("reviews.manage"), (req, 
 
 /* -------------------------------- newsletter ------------------------------- */
 
-commerce.get("/newsletter", requirePermission("content.manage"), (req, res) => {
+commerce.get("/newsletter", requirePermission("newsletter.manage"), (req, res) => {
   const { rows, pager } = listSubscribers({ page: req.query.page });
   view(req, res, { title: "Subscribers", active: "/admin/newsletter", body: renderNewsletter({ rows, pager, stats: subscriberStats(), csrf: res.locals.csrf }) });
 });
 
-commerce.get("/newsletter.csv", requirePermission("content.manage"), (_req, res) => {
+commerce.get("/newsletter.csv", requirePermission("newsletter.manage"), (_req, res) => {
   res.type("text/csv").attachment("subscribers.csv").send(subscribersCsv());
 });
 
-commerce.post("/newsletter/:id/delete", requirePermission("content.manage"), (req, res) => {
+commerce.post("/newsletter/:id/delete", requirePermission("newsletter.manage"), (req, res) => {
   deleteSubscriber(req.params.id);
   setFlash(res, "success", "Subscriber removed.");
   res.redirect("/admin/newsletter");

@@ -185,7 +185,7 @@ const PERMISSIONS = [
   "dashboard.view", "settings.manage", "theme.manage", "content.manage", "catalog.manage",
   "services.manage", "orders.view", "orders.manage", "bookings.view", "bookings.manage",
   "customers.view", "customers.manage", "discounts.manage", "modules.manage", "users.manage",
-  "media.manage", "inquiries.manage", "reviews.manage", "reports.view"
+  "media.manage", "inquiries.manage", "reviews.manage", "reports.view", "newsletter.manage"
 ];
 
 const ROLE_PERMISSIONS = {
@@ -345,11 +345,21 @@ export function requireAuth(req, res, next) {
   res.status(401).json({ error: "Authentication required." });
 }
 
+// Marks requests as admin-context (requireModule renders its admin notice) and
+// defers authentication to each route's own requirePermission, which calls
+// requireAuth. Router-level requireAuth rejected unknown paths with 401 before
+// the 404 fallback could run, letting an outsider probe which admin routes
+// exist (401 = exists, 404 = does not). A unit test guards the invariant that
+// every admin route carries requirePermission.
+export function adminContext(req, res, next) {
+  res.locals.admin = true;
+  next();
+}
+
 export function requirePermission(permission) {
   return (req, res, next) => {
     if (!req.user) return requireAuth(req, res, next);
     if (!can(req.user, permission)) {
-      res.status(403);
       return res.status(403).send(
         `<!doctype html><meta charset="utf-8"><title>Not allowed</title>` +
           `<p style="font-family:system-ui;padding:3rem">Your role (${req.user.role}) does not allow this action. ` +

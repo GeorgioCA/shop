@@ -1,8 +1,8 @@
 // Module registry. A module is a capability boundary: routes, admin screens and
 // navigation all consult it. Disabling never deletes rows — it hides capability.
 
-import { db, jsonParse } from "./db.js";
-import { nowIso } from "./util.js";
+import { db, tx, jsonParse } from "./db.js";
+import { nowIso, esc } from "./util.js";
 
 export const MODULES = [
   {
@@ -219,18 +219,22 @@ export function setModuleEnabled(key, on, { cascade = false } = {}) {
     }
   }
 
+  // The target and its cascade must land together: a crash mid-loop must not
+  // leave dependants enabled above a disabled foundation.
   const disabled = [];
-  db.prepare("UPDATE modules SET enabled = ?, updated_at = ? WHERE key = ?").run(on ? 1 : 0, nowIso(), key);
-  if (!on && cascade) {
-    const stack = [...dependants(key)];
-    while (stack.length) {
-      const m = stack.shift();
-      if (!isEnabled(m.key)) continue;
-      db.prepare("UPDATE modules SET enabled = 0, updated_at = ? WHERE key = ?").run(nowIso(), m.key);
-      disabled.push(m.key);
-      stack.push(...dependants(m.key));
+  tx(() => {
+    db.prepare("UPDATE modules SET enabled = ?, updated_at = ? WHERE key = ?").run(on ? 1 : 0, nowIso(), key);
+    if (!on && cascade) {
+      const stack = [...dependants(key)];
+      while (stack.length) {
+        const m = stack.shift();
+        if (!isEnabled(m.key)) continue;
+        db.prepare("UPDATE modules SET enabled = 0, updated_at = ? WHERE key = ?").run(nowIso(), m.key);
+        disabled.push(m.key);
+        stack.push(...dependants(m.key));
+      }
     }
-  }
+  });
   return { ok: true, disabled };
 }
 
@@ -240,7 +244,11 @@ export function requireModule(key) {
     if (isEnabled(key)) return next();
     const mod = MODULE_MAP.get(key);
     if (res.locals.admin) {
-      return res.status(404).render?.("admin/disabled", { module: mod }) || res.status(404).send(`${mod?.name || key} is disabled.`);
+      return res.status(404).send(
+        `<meta charset="utf-8"><title>Not available</title>` +
+          `<p style="font-family:system-ui;padding:3rem">${esc(`${mod?.name || key} is disabled.`)} ` +
+          `<a href="/admin">Back to the dashboard</a></p>`
+      );
     }
     res.status(404);
     if (req.accepts("html")) {

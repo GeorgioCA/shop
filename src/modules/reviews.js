@@ -13,7 +13,9 @@ export function createReview(input) {
   insert("reviews", {
     id: reviewId,
     product_id: input.product_id || null,
-    service_id: input.service_id || null,
+    // Reviews are only ever submitted against a product from the public form;
+    // service_id is reserved for admin use and never client-supplied.
+    service_id: null,
     customer_name: name,
     email: str(input.email, 160).toLowerCase(),
     rating: int(input.rating, { min: 1, max: 5, fallback: 5 }),

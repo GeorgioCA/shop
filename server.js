@@ -11,7 +11,13 @@ const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || "0.0.0.0";
 
 process.on("unhandledRejection", (err) => console.error("[unhandled]", err));
-process.on("uncaughtException", (err) => console.error("[uncaught]", err));
+// An uncaught exception leaves the process in an undefined state — especially
+// dangerous with money and SQLite writes — so log it and let the process die.
+// A supervisor (Docker restart policy, systemd) brings it back up.
+process.on("uncaughtException", (err) => {
+  console.error("[uncaught]", err);
+  process.exit(1);
+});
 
 ensureModules();
 loadConfig();

@@ -17,13 +17,13 @@ export function loyaltySettings() {
 export function awardPoints(customerId, totalCents, orderId) {
   if (!isEnabled("loyalty") || !customerId) return 0;
   const { pointsPerDollar } = loyaltySettings();
-  const points = Math.floor((totalCents / 100) * pointsPerDollar);
+  // Integer path: cents × points-per-dollar, then one floor — no float cents.
+  const points = Math.floor(Math.round(totalCents * Math.max(0, pointsPerDollar)) / 100);
   if (points > 0) addPoints(customerId, points, `Earned on order`, orderId);
   return points;
 }
 
 // Reverses the points earned by one order (refund, cancellation after payment).
-// Redeemed points are not re-credited: the goods were still supplied.
 export function revokePointsForOrder(orderId) {
   const earned = db.prepare(
     "SELECT COALESCE(SUM(points),0) AS n FROM loyalty_ledger WHERE order_id = ? AND points > 0"
@@ -35,11 +35,49 @@ export function revokePointsForOrder(orderId) {
   return earned;
 }
 
+const REDEEM_REASON = "Redeemed at checkout";
+const RETURN_REASON = "Returned: order cancelled before payment";
+const REDEBIT_REASON = "Re-redeemed: late payment after cancellation";
+
+// The original redemption row is identified by its reason, so compensating
+// rows never match these lookups and the helpers stay idempotent.
+const redemptionRow = (orderId) =>
+  db.prepare(
+    "SELECT id, customer_id, points FROM loyalty_ledger WHERE order_id = ? AND points < 0 AND reason = ? ORDER BY id LIMIT 1"
+  ).get(orderId, REDEEM_REASON);
+
+/**
+ * Redeemed points come back when an order is cancelled before payment; the
+ * goods were never supplied. Called at most once per order (idempotent).
+ */
+export function returnRedeemedPoints(orderId) {
+  const row = redemptionRow(orderId);
+  if (!row) return 0;
+  const already = db.prepare("SELECT 1 FROM loyalty_ledger WHERE order_id = ? AND reason = ?").get(orderId, RETURN_REASON);
+  if (already) return 0;
+  addPoints(row.customer_id, -row.points, RETURN_REASON, orderId);
+  return -row.points;
+}
+
+// If a cancelled order is paid late anyway (money arrived), the returned
+// redemption is taken back again so the ledger stays consistent.
+export function reRedeemPoints(orderId) {
+  const row = redemptionRow(orderId);
+  if (!row) return 0;
+  const already = db.prepare("SELECT 1 FROM loyalty_ledger WHERE order_id = ? AND reason = ?").get(orderId, REDEBIT_REASON);
+  if (already) return 0;
+  addPoints(row.customer_id, row.points, REDEBIT_REASON, orderId);
+  return -row.points;
+}
+
 export function redeemable(customerId, subtotalCents) {
   if (!isEnabled("loyalty") || !customerId) return { points: 0, cents: 0 };
   const { redeemCentsPer100, maxRedeemPercent } = loyaltySettings();
+  // Guard against a zero/negative cents-per-100 setting (divide-by-zero would
+  // produce Infinity); clamp like the checkout quote path does.
+  const per100 = Math.max(1, Math.round(redeemCentsPer100 || 500));
   const available = db.prepare("SELECT COALESCE(SUM(points),0) AS n FROM loyalty_ledger WHERE customer_id = ?").get(customerId).n;
-  const cap = Math.floor((subtotalCents * Math.min(100, maxRedeemPercent)) / 100);
-  const cents = Math.min(cap, Math.floor(available / 100) * redeemCentsPer100);
-  return { points: Math.ceil(cents / redeemCentsPer100) * 100, cents, available };
+  const cap = Math.floor((subtotalCents * Math.min(100, Math.max(0, maxRedeemPercent))) / 100);
+  const points = Math.floor(Math.min(cap, Math.floor(available / 100) * per100) / per100) * 100;
+  return { points, cents: (points / 100) * per100, available };
 }

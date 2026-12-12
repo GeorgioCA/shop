@@ -58,7 +58,7 @@ export function productCard(p) {
   const opts = hasVariants
     ? `<label class="variant-label" for="v-${esc(p.id)}">Options</label>
        <select class="input input-sm" id="v-${esc(p.id)}" data-variant-select>
-         ${members.map((m) => `<option value="${esc(m.id)}" data-price="${m.price_now}" data-soldout="${m.sold_out ? 1 : 0}">${esc(Object.values(m.variant_options || {}).join(" / ") || m.name)} — ${esc(moneyFmt(m.price_now))}</option>`).join("")}
+         ${members.map((m) => `<option value="${esc(m.id)}" data-price="${m.price_now}" data-max="${m.max_per_order}" data-label="${esc(Object.values(m.variant_options || {}).join(" / ") || m.name)}" data-soldout="${m.sold_out ? 1 : 0}">${esc(Object.values(m.variant_options || {}).join(" / ") || m.name)} — ${esc(moneyFmt(m.price_now))}</option>`).join("")}
        </select>`
     : "";
 
@@ -70,6 +70,7 @@ export function productCard(p) {
           data-id="${esc(p.id)}"
           data-name="${esc(p.name)}"
           data-price="${cheapest}"
+          data-max="${p.max_per_order}"
           data-image="${esc(images[0] || "")}"
           data-variant-select="${hasVariants ? `v-${esc(p.id)}` : ""}"
           ${soldOut ? "disabled" : ""}>${soldOut ? "Sold out" : hasVariants ? "Choose & add" : "Add"}</button>

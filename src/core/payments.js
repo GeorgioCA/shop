@@ -19,9 +19,11 @@ export function onlinePaymentsAvailable() {
 }
 
 // Tests and demos can complete a card checkout without a Stripe account. It is
-// only ever on when explicitly requested by the deployment environment.
+// only ever on when explicitly requested by the deployment environment — the
+// legacy DEMO_MODE fallback is gone because a forgotten demo variable would
+// turn checkout into a free-money button in production.
 export function demoPayments() {
-  return process.env.PAYMENTS_DEMO === "1" || (process.env.DEMO_MODE === "1" && !stripeConfigured());
+  return process.env.PAYMENTS_DEMO === "1";
 }
 
 export function anyOnlineMode() {
@@ -55,6 +57,7 @@ export async function createCheckoutSession({ order, items, successUrl, cancelUr
   // Fees, tax and tips ride as one adjustment line so the Stripe total matches
   // the order row exactly; a separate tax_rate would round independently.
   const extras = order.total_cents - items.reduce((n, it) => n + it.line_total_cents, 0);
+  let discountParam = null;
   if (extras > 0) {
     lineItems.push({
       quantity: 1,
@@ -64,11 +67,26 @@ export async function createCheckoutSession({ order, items, successUrl, cancelUr
         product_data: { name: [order.delivery_cents ? "Delivery" : "", order.tax_cents ? config().commerce.taxLabel : "", order.tip_cents ? "Tip" : ""].filter(Boolean).join(" · ") || "Adjustments" }
       }
     });
+  } else if (extras < 0) {
+    // A discount (or points redemption) larger than fees+tax+tip makes extras
+    // negative; negative line amounts are not possible in Checkout, so apply
+    // the shortfall as a one-off coupon instead — otherwise Stripe would
+    // charge the undiscounted subtotal while the order row says less.
+    const s = stripe();
+    const coupon = await s.coupons.create({
+      amount_off: -extras,
+      currency: currency.toLowerCase(),
+      duration: "once",
+      name: order.discount_code ? `Discount ${order.discount_code}` : "Discount",
+      metadata: { order_number: order.number }
+    });
+    discountParam = [{ coupon: coupon.id }];
   }
 
   const session = await s.checkout.sessions.create({
     mode: "payment",
     line_items: lineItems,
+    ...(discountParam ? { discounts: discountParam } : {}),
     customer_email: order.email,
     client_reference_id: String(order.id),
     metadata: { order_number: order.number, order_id: String(order.id) },
